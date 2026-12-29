@@ -8,7 +8,7 @@ Full replay with the matching build remains unverified.
 ## Replay
 
 Use Linux x86-64 with Bash, Git, jq, a C compiler, make, patch, Python 3,
-zstd and GNU coreutils. Start in a full checkout of this repository, with
+zstd and GNU coreutils. Start in a checkout of this repository, with
 fresh [Candle](https://github.com/CakeML/candle) and
 [CakeML](https://github.com/CakeML/cakeml) checkouts at the paths below.
 Use paths without spaces or shell metacharacters for Candle.
@@ -36,8 +36,7 @@ sums=${sums:-"$guide/SHA256SUMS"}
   git -C "$candle" checkout --detach "$(jq -er .candle "$guide/pins.json")"
   git -C "$cakeml" checkout --detach "$(jq -er .cakeml "$guide/pins.json")"
   zstd -d selected.pft.zst -o "$candle/candle/pft/merged.candle.pft.bin"
-  git -C "$guide" show 374e26db8902423d7b66fe401bdd7056348ae7cf:x64/expected-target.pft \
-    > "$candle/candle/pft/expected-target.pft"
+  cp "$guide/expected-target.pft" "$candle/candle/pft/"
 
   mkdir "$candle/candle/build"
   cd "$candle/candle/build"
@@ -53,9 +52,9 @@ sums=${sums:-"$guide/SHA256SUMS"}
 ```
 
 In the Candle REPL, load the stock replayer and wait for `Success!` for
-`merged.candle.pft.bin`. The second replay uses the independently generated
-target statement from the earlier experiment. Require `Success!` for it
-too. Require exactly three axioms, with statements matching `ETA_AX` and
+`merged.candle.pft.bin`. Require `Success!` from the second replay too. It
+compares the saved theorem with the independent `expected-target.pft`.
+Require exactly three axioms, with statements matching `ETA_AX` and
 `SELECT_AX` in Candle's `class.ml` and `INFINITY_AX` in `nums.ml`.
 
 ```ocaml
@@ -108,7 +107,7 @@ pft="$hol/src/postkernel/prooftrace/pft.sh"
 the target. Put the matching `cake.S` and `config_enc_str.txt` beside the
 archive. Run `sha256sum selected.pft.zst cake.S config_enc_str.txt > SHA256SUMS`
 there and set `sums` to that manifest's absolute path for replay.
-The archived `expected-target.pft` describes the recorded capture. For a
+The checked-in `expected-target.pft` describes the recorded capture. For a
 fresh capture, replace its replay with the following commands and compare
 the printed hypotheses and conclusion with the intended sequent from that
 capture's theory data.
