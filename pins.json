@@ -1,10 +1,7 @@
 {
-  "producer_hol": "b92a6db59ff2b41870fb3481adec0323bdb8803f",
-  "converter_hol": "b92a6db59ff2b41870fb3481adec0323bdb8803f",
+  "cakeml": "8ab7d35868745b1f523dc3a1641302be67e35d33",
   "candle": "425a8e0f6ad8416758dfc0eb19be337b06bbe5ff",
+  "hol": "b92a6db59ff2b41870fb3481adec0323bdb8803f",
   "polyml_repo": "sequent-dev-bot/polyml",
-  "polyml": "3bc6ce2bc6dfc1b0c2f9dd1fdff549e47a1570e4",
-  "polyml_archive_sha256": "9208066a3e7c786628de7e4ca53631fe2a0fba9d558a7a58cab68bcdc233337d",
-  "cakeml_bootstrap_job": 3787,
-  "cakeml_bootstrap_archive_sha256": "f0bc97ff25bfe72608f8595ee89335a89ecbb559f839c0e3c898900bdb57783b"
+  "polyml": "3bc6ce2bc6dfc1b0c2f9dd1fdff549e47a1570e4"
 }
