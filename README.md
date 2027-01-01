@@ -1,114 +1,121 @@
-## Candle Self-Verification
+# Candle x64 self-verification
 
-Coordination repository for replaying the proof of correctness of Candle's
-machine-code implementation in Candle; [`plan.md`](plan.md) has the roadmap.
+Replay the proof of `x64BootstrapProof$candle_top_level_soundness` in
+Candle built from the same capture. The capture and merge completed at the
+CakeML and HOL revisions of [job 3787](https://cakeml.org/regression.cgi/job/3787).
+Full replay with the matching build remains unverified.
 
-What runs here today answers a smaller question: can HOL export proofs, and
-can both HOL and Candle recover the expected theorems after the proof traces
-are converted and merged? `current.py` produces small fixture theories with a
-tracing HOL, converts their traces to PFT for each reader, and replays them in
-four fresh processes: separate files and one merged file, in HOL and in Candle.
-Each process checks the exact hypotheses and conclusion of the same 11
-theorems against sequents built independently of replay.
-[`hol-regressions/`](hol-regressions/README.md) is an optional extra check
-that replays HOL's proof-trace regression fixtures in Candle.
+## Replay
 
-The revisions under test are in [`pins.json`](pins.json): the HOL producer and
-converter (separate fields; they may differ when testing a converter port),
-Candle, Poly/ML, and the CakeML bootstrap Candle is built from.
-HOL's [`pft-cli.md`](https://github.com/HOL-Theorem-Prover/HOL/blob/179b872513cbdb51b8d922b3177e115a997cfb1b/src/postkernel/prooftrace/pft-cli.md)
-documents the converter and merger commands, and
-[`pft-format.md`](https://github.com/HOL-Theorem-Prover/HOL/blob/179b872513cbdb51b8d922b3177e115a997cfb1b/src/postkernel/prooftrace/pft-format.md)
-the PFT format.
+Use Linux x86-64 with Bash, Git, jq, a C compiler, make, patch, Python 3,
+zstd and GNU coreutils. Start in a checkout of this repository, with
+fresh [Candle](https://github.com/CakeML/candle) and
+[CakeML](https://github.com/CakeML/cakeml) checkouts at the paths below.
+Use paths without spaces or shell metacharacters for Candle.
 
-The first, historical HOL-to-Candle baseline (`baseline.py`, its fixtures and
-reference results) is kept at
-[`54561f2`](https://github.com/dnezam/candle-self-verification/tree/54561f2ca4fa7d5bfa3b1eac33302af695f9527e).
+Obtain `selected.pft.zst`, `cake.S` and `config_enc_str.txt` from the
+**same traced build**. The certificate was shared separately. The ordinary
+job 3787 download has different assembly and configuration, even at these
+source pins. The theorem constrains the installed code, data and config.
 
-## Setup
+The build follows Candle's upstream `build-instructions.sh`, staging the
+capture files and pinned CakeML support files in place of its download.
+Allow room for both the 5.3 GB archive and 24.5 GB unpacked proof. The example
+heap and stack settings are in MiB. Full replay may require a larger heap.
 
-You need Linux on x86-64 or ARM64, Python 3.11+, curl, patch, GNU make and C
-and C++ compilers. Candle's runtime is an x86-64 binary: on ARM64, also install Zig
-(`uv tool install ziglang==0.17.0` provides `python-zig`) and QEMU user mode.
-The tested QEMU is `usr/bin/qemu-x86_64-static` from Ubuntu's
-[`qemu-user-static_8.2.2+ds-0ubuntu1.18_arm64.deb`](https://ports.ubuntu.com/ubuntu-ports/pool/universe/q/qemu/qemu-user-static_8.2.2+ds-0ubuntu1.18_arm64.deb)
-(SHA-256 `0565144632acc09b92da93e5ef9a2f44fa092797c5b0949744351b184ad948a8`),
-unpacked without root by `dpkg-deb -x`.
+```bash
+guide=$PWD
+candle=/absolute/path/to/candle
+cakeml=/absolute/path/to/cakeml
+capture=/absolute/path/to/capture
+sums=${sums:-"$guide/SHA256SUMS"}
+(
+  set -euo pipefail
+  cd "$capture"
+  sha256sum --strict -c "$sums"
+  git -C "$candle" checkout --detach "$(jq -er .candle "$guide/pins.json")"
+  git -C "$cakeml" checkout --detach "$(jq -er .cakeml "$guide/pins.json")"
+  zstd -d selected.pft.zst -o "$candle/candle/pft/merged.candle.pft.bin"
+  cp "$guide/expected-target.pft" "$candle/candle/pft/"
 
-1. Build Poly/ML. The producer writes traces with `PolyML.exportSmallToFD`,
-   which the pinned fork provides; the script checks the archive's hash and
-   probes the export layout.
-
-   ```sh
-   ./build-poly.sh "$PWD/build/polyml"
-   export PATH="$PWD/build/polyml/bin:$PATH"
-   ```
-
-2. Build the tracing HOL in a clean HOL checkout at `producer_hol`. The
-   fixtures depend on `cv`, which `upto-hol` builds.
-
-   ```sh
-   (
-     cd /path/to/HOL
-     poly < tools/smart-configure.sml
-     bin/build --trknl --seq=tools/sequences/upto-hol
-   )
-   ```
-
-3. Build Candle's runtime in a clean Candle checkout at `candle`. On ARM64,
-   pass the absolute path of `qemu-x86_64-static` in `QEMU`.
-
-   ```sh
-   ./build-candle.sh /path/to/Candle                                   # x86-64
-   QEMU=/path/to/qemu-x86_64-static ./build-candle.sh /path/to/Candle  # ARM64
-   ```
-
-## Running
-
-```sh
-python3 current.py --hol /path/to/HOL --converter /path/to/HOL \
-  --candle /path/to/Candle --build-dir "$PWD/build/current"
+  mkdir "$candle/candle/build"
+  cd "$candle/candle/build"
+  cp -L "$cakeml/compiler/bootstrap/compilation/x64/"{Makefile,basis_ffi.c,repl_boot.cml} .
+  cp "$capture/"{cake.S,config_enc_str.txt} .
+  patch basis_ffi.c ../basis_ffi.c.patch
+  CFLAGS="-DDATA_BUFFER_SIZE=655360000 -DCODE_BUFFER_SIZE=524288000" make cake
+  ./cake --types </dev/null >types.txt 2>&1
+  python3 ../insulate.py types.txt insulate.ml
+  python3 ../boot/prepend_parser.py ../boot/repl_glue.cml candle_boot.cml
+  CML_HEAP_SIZE=100000 CML_STACK_SIZE=1024 "$candle/candle.sh"
+)
 ```
 
-It prints `Verified eleven exact sequents in separate and merged HOL/Candle
-sessions.` and exits 0 only if every replay finished and every check passed.
-A zero exit from a REPL never counts: the driver requires each replayed file's
-completion line, each theorem's `CHECKED:` line exactly once and the final
-marker, and rejects any `EXCEPTION:` or `ERROR:`.
+In the Candle REPL, load the stock replayer and wait for `Success!` for
+`merged.candle.pft.bin`. Require `Success!` from the second replay too. It
+compares the saved theorem with the independent `expected-target.pft`.
+Require exactly three axioms, with statements matching `ETA_AX` and
+`SELECT_AX` in Candle's `class.ml` and `INFINITY_AX` in `nums.ml`.
 
-`current.py` checks its sources first: the converter and Candle checkouts must
-be clean at their pinned commits (`--allow-dirty` relaxes cleanliness for
-development). The producer needs either a clean Git checkout at
-`producer_hol` or a holbuild toolchain manifest next to it, which must also
-name the tracing kernel. `--producer-rev`, `--converter-rev` and `--candle-rev`
-override the pins.
-
-The build directory keeps a log per stage, `commands.log` with every command
-run, and `result.json` with source revisions, runtime, fixture and artifact
-hashes, raw trace headers, completed stages and the failure, if any.
-
-## What the fixtures check
-
-`fixtures/produce.sml` builds four theories covering a persisted anonymous
-theorem used by another theory, a type definition, two forms of
-multi-constant definition, capture-sensitive and simultaneous substitution,
-binder shadowing, nested proof marks, `GEN_ABS NONE`, and computing `2 + 3` in
-`cv`. They add the `tiny` type and the constants `left`, `right`, `first` and
-`second`, and no axioms or cheats. Before conversion, `fixtures/audit-raw.sml`
-checks that the raw traces exercise these steps, including that the anonymous
-reference points to the exported, proved conjunction. After replay,
-`fixtures/check-results.sml` (HOL) and `fixtures/check-results.ml` (Candle)
-check each theorem's conclusion and complete hypothesis set; the separate-file
-sessions also check the original anonymous export.
-
-Replay trusts the readers' kernels, the CakeML bootstrap, Poly/ML and the
-execution environment. The converter's limits are in `pft-cli.md`.
-
-## Tests
-
-```sh
-python3 -m unittest -v test_current
+```ocaml
+#use "candle/pft/replay.ml";;
+replay "expected-target.pft";;
+map string_of_thm (axioms ());;
 ```
 
-These check that `current.py` rejects incomplete replay output and wrong or
-unverifiable source revisions.
+Candle checks the proof steps, and the target comparison checks the saved
+theorem's hypotheses and conclusion. The stock reader accepts axiom
+declarations, so the axiom check is separate. The hashes identify the
+capture files. The reader does not compare the running executable with the
+theorem's machine-state preconditions.
+
+## Merge a fresh capture
+
+Use the [pinned revisions](pins.json). Configure HOL with the pinned Poly/ML
+(`poly --script tools/smart-configure.sml` from the HOL checkout) and build
+with `bin/build --trknl`. Export `HOL_TRACE_MODE=export` before building
+HOL and the CakeML target `x64BootstrapProofTheory`. Keep the target's
+dependency traces and theory data from HOL and CakeML, plus `cake.S` and
+`config_enc_str.txt` from `x64BootstrapTheory` in
+`compiler/bootstrap/compilation/x64`. A complete unpatched capture at these
+pins has not been validated. The [recorded capture experiment](https://github.com/xrchz/candle-self-verification/tree/374e26db8902423d7b66fe401bdd7056348ae7cf/x64)
+documents the build configuration changes used at the time.
+
+From a fresh output directory, set `hol` to the absolute path of the built
+HOL checkout. Build the CLI and run `emit` for each required theory trace.
+Create `candle.order` with one uncompressed PFT path per line, relative
+to that file. Put the logical preamble first, theories after their
+dependencies, and the compute preamble after `cv` and before its first
+use. Supply the dependency order yourself or reuse the ordered per-theory
+inputs from a capture. The CLI does not generate this order.
+
+```bash
+"$hol/bin/Holmake" --poly_not_hol -C "$hol/src/postkernel/prooftrace" PFTCLI.uo
+pft="$hol/src/postkernel/prooftrace/pft.sh"
+"$pft" preamble --output preamble.pft
+"$pft" emit --ruleset candle --trace /path/to/exampleTheory.tr.gz --output example.pft
+"$pft" compute-preamble --output compute-preamble.pft
+```
+
+```bash
+"$pft" merge --ruleset candle --order candle.order \
+  --target 'x64BootstrapProof$candle_top_level_soundness' --save-defs --output selected.pft &&
+  zstd selected.pft
+```
+
+`--save-defs` saves reachable definitions as named theorems alongside
+the target. Put the matching `cake.S` and `config_enc_str.txt` beside the
+archive. Run `sha256sum selected.pft.zst cake.S config_enc_str.txt > SHA256SUMS`
+there and set `sums` to that manifest's absolute path for replay.
+The checked-in `expected-target.pft` describes the recorded capture. For a
+fresh capture, replace its replay with the following commands and compare
+the printed hypotheses and conclusion with the intended sequent from that
+capture's theory data.
+
+```ocaml
+print_all_thm := true;;
+string_of_thm (load_th "x64BootstrapProof$candle_top_level_soundness");;
+```
+
+The earlier [fixture and replay regressions](https://github.com/xrchz/candle-self-verification/tree/0ef20dad16efd20f999c8840ba225636cad2154b)
+remain available at their original revision.
